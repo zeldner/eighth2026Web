@@ -1,3 +1,101 @@
-npm create vite@latest . -- --template react-ts
-npm install
-npm install tailwindcss @tailwindcss/vite
+EXCLUSIVE DROP - REACT CLIENT, STEP BY STEP
+===========================================
+
+STEP 1 - START A SERVER FIRST
+-----------------------------
+The client needs the API on port 5000. Follow steps 1 to 3 in one of these
+files:
+
+    ../server/steps.txt              Express
+    ../serverNewHono/steps2026.txt   Hono
+
+In short, for Express:
+
+    docker compose up -d --wait      in the exclusive-drop folder
+    npm install                      in the server folder
+    npm run seed                     in the server folder
+    npm run dev                      in the server folder
+
+The server also needs a .env file, copied from .env.example.
+The client itself needs no .env file.
+
+
+STEP 2 - INSTALL AND RUN THE CLIENT
+-----------------------------------
+Open a second terminal in the client folder:
+
+    npm install
+    npm run dev
+
+The browser opens http://localhost:3005.
+
+To see the sold-out screen, run "npm run seed -- 5" in the server folder.
+The page updates by itself within 5 seconds.
+
+
+STEP 3 - THE PACKAGES AND WHY WE USE THEM
+-----------------------------------------
+You do not need these commands to run the project ("npm install" is
+enough). This is how the project was created from an empty folder:
+
+    npm create vite@latest . -- --template react-swc-ts
+    npm install
+    npm install axios tailwindcss @tailwindcss/vite
+
+react, react-dom             Build the page from components.
+axios                        Sends HTTP requests to our API.
+tailwindcss                  Styling with class names, such as "p-6".
+@tailwindcss/vite            Connects Tailwind to Vite.
+
+Tools for development:
+
+vite                         Runs the development server and builds the app.
+@vitejs/plugin-react-swc     Lets Vite understand React code.
+typescript, @types/...       Type checking.
+eslint and its plugins       Find common mistakes: npm run lint
+
+Tailwind needs only two things: the tailwindcss() plugin in vite.config.ts,
+and this line at the top of src/index.css:
+
+    @import "tailwindcss";
+
+
+STEP 4 - HOW THE CLIENT REACHES THE SERVER
+------------------------------------------
+In App.tsx we call short addresses such as "/api/status". The proxy in
+vite.config.ts passes every request that starts with /api to the server:
+
+    browser (port 3005)  ->  Vite proxy  ->  server (port 5000)
+
+The client does not know which server answers. That is why you can stop
+Express, start Hono, and change nothing here. If you change PORT in the
+server's .env, change the proxy target in vite.config.ts too.
+
+
+STEP 5 - READING THE ANSWERS
+----------------------------
+axios treats status codes from 200 to 299 as success. All other codes
+throw an error, so they arrive in the catch block:
+
+    201   spot claimed                         try
+    400   invalid email                        catch
+    409   already registered, or sold out      catch
+    429   too many attempts (Express only)     catch
+    500   server error                         catch
+
+Every error from these routes has the same shape:
+
+    { "success": false, "message": "This email is already registered!" }
+
+So one line is enough to show the right text for all of them:
+
+    setMessage(error.response?.data?.message || "Join failed.");
+
+"Join failed." appears only when the answer has no message, for example
+when the server is not running.
+
+
+TROUBLESHOOTING
+---------------
+"Backend Sync Failed" in the browser console, or "Join failed." on the page:
+the server is not running on port 5000. Go back to step 1.

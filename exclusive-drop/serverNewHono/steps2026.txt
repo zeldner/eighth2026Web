@@ -1,31 +1,219 @@
-npm install hono @hono/zod-validator mongoose dotenv cors
-npm install --save-dev @types/node typescript
+EXCLUSIVE DROP - HONO SERVER, STEP BY STEP
+==========================================
 
-Hono (which means "flame" in Japanese) is a small, simple, and ultrafast web framework for the Edges.  
-While Express.js has been the undisputed king of Node.js web frameworks for over a decade, Hono represents the modern evolution of how we build web APIs. It is frequently compared to Express because it shares a similar, easy-to-use routing syntax, but under the hood, it is built entirely differently.
-Here is a breakdown of what Hono is and why many developers consider it an upgrade over Express.1. 
-It Runs Everywhere (Multi-Runtime)This is Hono's biggest superpower.Express was built specifically for Node.js and relies heavily on Node's internal http module. 
-Hono, on the other hand, is built strictly on Web Standard APIs (like the Request and Response objects used in the browser's Fetch API).
-Because it uses universal standards, Hono can run anywhere JavaScript runs. 
-You can write your Hono code once and deploy it to:  Cloudflare Workers (Edge)  Bun  Deno  AWS Lambda  Fastly Compute  Node.js (via an adapter)  
-Speed and Performance : Hono is incredibly fast. Express is notoriously slow by modern standards because it carries a lot of legacy baggage and its router is inefficient.  Hono uses a highly optimized routing system (like its RegExpRouter and TrieRouter) that resolves routes much faster than Express. 
-In standard benchmarks, Hono running on Bun or Cloudflare Workers handles significantly more requests per second than Express on Node.js.
-First-Class TypeScript Support : Express was written in standard JavaScript long before TypeScript became popular. To use Express with TypeScript, you have to download community-maintained type definitions (@types/express), which can sometimes be clunky.Hono is written entirely in TypeScript. This means:You get perfect type inference right out of the box.It supports Hono RPC, a feature that allows you to share your backend types directly with your frontend, giving you end-to-end type safety (similar to tRPC) without any extra setup.  
-Zero Dependencies and Lightweight : If you look inside an Express project's node_modules folder, you will see a massive tree of dependencies. Hono has zero dependencies. It uses only the native APIs provided by the runtime environment. This makes your application bundle incredibly small, which is crucial for fast cold-starts on serverless and edge platforms.  
-Built-in Modern Middleware : Express requires you to install third-party packages for almost everything. Hono comes with a suite of built-in, lightweight middleware for modern needs, including:  CORS  JWT Authentication  GraphQL  Rate LimitingBearer Token validation  
+This is the same API as the Express server (../server), written with Hono.
+It has the same routes, status codes and messages. Compare the two files
+side by side: src/server.ts here and src/index.ts there.
+
+Two ways to use this file:
+  - Run the finished project:    steps 1, 2 and 3.
+  - Understand how it was built: steps 4 to 9.
 
 
-npm install pino
+STEP 1 - START THE DATABASE (LOCAL MONGODB WITH DOCKER)
+-------------------------------------------------------
+Install Docker Desktop and start it. Then, in the exclusive-drop folder
+(the one that contains docker-compose.yml), run:
 
-Pino is a highly popular, extremely fast, and low-overhead logging library for Node.js.
+    docker compose up -d --wait
 
-In the Node.js ecosystem, logging can sometimes become a performance bottleneck. Standard methods like console.log() can block the main thread (the event loop) if you are logging a massive amount of data. Pino was created specifically to solve this problem by being as fast and efficient as possible.
+    up      creates and starts the MongoDB container
+    -d      runs it in the background, so the terminal stays free
+    --wait  returns only when MongoDB is ready to use
 
-Key Features of Pino
-Extremely Fast: Pino claims to be up to 5x faster than alternatives like Winston or Bunyan. It achieves this by aggressively optimizing how strings and JSON are constructed under the hood.
+Both servers use this same database. If it is already running for the
+Express server, there is nothing to do.
 
-JSON by Default: Pino outputs logs in NDJSON (Newline Delimited JSON) format. This is perfect for production environments because log aggregators (like Datadog, Splunk, ElasticSearch, or AWS CloudWatch) easily parse JSON to make your logs searchable.
 
-Worker Thread Transports: Instead of formatting or sending logs to a database on the main thread, Pino offloads tasks like writing to files, formatting for the console, or sending logs over the network to separate Node.js worker threads.
+STEP 2 - CREATE THE .env FILE
+-----------------------------
+In the serverNewHono folder, copy .env.example to a new file named .env:
 
-Log Levels: It supports standard log levels (e.g., trace, debug, info, warn, error, fatal), allowing you to filter out noise in production while keeping detailed logs for local debugging.
+    PowerShell:   Copy-Item .env.example .env
+    Mac / Linux:  cp .env.example .env
+
+    MONGO_URI   the address of the database (matches Docker by default)
+    PORT        the port of this server (5000)
+
+Git ignores .env because it can hold passwords. Never commit it.
+.env.example is a template without secrets, so it is safe to commit.
+
+
+STEP 3 - INSTALL AND RUN
+------------------------
+Stop the Express server first: both servers use port 5000, because the
+React client sends its requests there. Then, in the serverNewHono folder:
+
+    npm install
+    npm run dev           starts the server at http://127.0.0.1:5000
+
+Sample data: the seed script is in the Express folder. It needs its own
+setup there (server/.env and "npm install", see ../server/steps.txt).
+In the server folder:
+
+    npm run seed          3 orders, so 2 spots are left
+    npm run seed -- 5     5 orders, so the campaign is sold out
+
+    WARNING: the seed deletes all existing orders first.
+    Both servers see the same orders if both .env files have the same
+    MONGO_URI.
+
+Check that it works: open http://127.0.0.1:5000/api/status
+
+
+STEP 4 - WHAT IS HONO?
+----------------------
+Hono ("flame" in Japanese) is a small, fast web framework. Its routes look
+similar to Express, with a few differences:
+
+- It runs in many places. Hono uses the standard Request and Response
+  objects that browsers also use, so it runs on Node.js, Bun, Deno,
+  Cloudflare Workers and more.
+- It is written in TypeScript, so it needs no @types package.
+- Common middleware is built in, such as cors and secureHeaders. In Express
+  we install cors and helmet separately.
+- One object instead of two. Express gives a route (req, res). Hono gives
+  one "context" object, c: read from c.req, answer with c.json(...).
+
+
+STEP 5 - THE PACKAGES AND WHY WE USE THEM
+-----------------------------------------
+You do not need these commands to run the project ("npm install" is
+enough). This is how the project was created from an empty folder:
+
+    npm init -y
+    npm install hono @hono/node-server @hono/zod-validator mongoose dotenv zod pino pino-pretty
+    npm install -D typescript@6 tsx @types/node
+
+Packages the server uses while it runs:
+
+hono                 The web framework.
+@hono/node-server    The adapter that lets Hono run on Node.js.
+@hono/zod-validator  Connects Zod to Hono: checks the request body before
+                     our route runs.
+zod                  Describes what valid input looks like.
+mongoose             Talks to MongoDB and enforces our schema.
+dotenv               Loads the values in .env into process.env.
+pino                 A fast logger. It writes each log line as JSON, which
+                     other programs can search easily.
+pino-pretty          Makes those log lines readable in the terminal.
+
+Tools for development (-D means "development only"):
+
+typescript           The TypeScript compiler (tsc).
+tsx                  Runs TypeScript directly. "tsx watch" also restarts
+                     the server when we save. It does the work of ts-node
+                     and nodemon together.
+@types/node          Type descriptions for Node.js itself.
+
+There is no "cors" package here: cors comes from "hono/cors".
+
+
+STEP 6 - PACKAGE.JSON SETTINGS
+------------------------------
+    "type": "module"      use modern import / export (ES modules)
+
+    "scripts": {
+      "dev": "tsx watch src/server.ts",
+      "start": "node dist/server.js"
+    }
+
+"npm start" runs compiled JavaScript, so first create it with: npx tsc
+Check the types at any time, without creating files: npx tsc --noEmit
+
+
+STEP 7 - HOW src/server.ts WORKS, FROM TOP TO BOTTOM
+----------------------------------------------------
+1. Configuration
+       const PORT = Number(process.env.PORT) || 5000;
+   If PORT is missing from .env, we use 5000.
+
+2. Logger
+   Pino writes to the terminal and to the file server.log. Git ignores
+   that file.
+
+3. Database model
+   "unique: true" on the email creates a unique index: MongoDB itself
+   refuses to store the same email twice.
+
+4. Validation with Zod 4
+       z.string().trim().toLowerCase().pipe(z.email())
+   First clean the text, then check that it is a real email address.
+
+5. Middleware
+       app.use(secureHeaders());   security headers (like helmet)
+       app.use(cors());            lets other addresses call the API
+   Then two functions of our own: one logs every request, the other sets
+   "Cache-Control: no-store". Code after "await next()" runs when the
+   response is ready.
+
+6. Routes (see step 8)
+
+7. Central error handler
+       app.onError((err, c) => ...)
+   Hono sends every error thrown in a route to this one place, so our
+   routes do not each need a try/catch. Errors that Hono creates itself,
+   such as broken JSON, are HTTPException objects with their own status.
+
+8. Server start
+   Connect to MongoDB, then wait for the unique index with
+   OrderModel.init(), and only then accept requests with serve(...).
+
+
+STEP 8 - THE ROUTES AND THEIR ANSWERS
+-------------------------------------
+GET  /api/status   how many spots are left
+GET  /api/orders   all orders, newest first
+POST /api/buy      claim a spot; body: { "email": "you@example.com" }
+POST /api/reset    delete all orders
+
+Status codes:
+
+200  OK            status, orders and reset succeeded
+201  Created       /api/buy saved a new order
+400  Bad Request   invalid email or broken JSON
+409  Conflict      email already registered, or campaign sold out
+500  Server Error  something unexpected failed on our side
+
+Every error from these routes has the same shape as in Express:
+
+    { "success": false, "message": "Campaign Sold Out!" }
+
+How /api/buy works (the same steps as in Express):
+
+1. zValidator checks the email.           Invalid?       400
+2. Count the orders.                      Already 5?     409
+3. Insert the new order.                  Email exists?  409
+4. Everything worked.                                    201
+
+In step 3 we do not search for the email first. We just insert. If the
+email is already there, the unique index makes MongoDB report error code
+11000, and we turn it into a 409. Any other error goes to app.onError().
+
+Good to know: counting and inserting are two separate actions. If two
+people ask for the last spot at exactly the same moment, both can pass the
+count and we would store 6 orders. We keep the simple version here because
+it is easier to learn.
+
+
+STEP 9 - EXPRESS AND HONO SIDE BY SIDE
+--------------------------------------
+                    Express                     Hono
+Security headers    helmet()                    secureHeaders()
+CORS                cors package                hono/cors
+Read JSON body      express.json()              zValidator("json", ...)
+Validation          BuySchema.safeParse(...)    zValidator("json", ...)
+Send an answer      res.status(409).json(...)   c.json(..., 409)
+Errors              errorHandler (4 params)     app.onError(...)
+Logging             morgan                      pino
+Start               app.listen(...)             serve(...)
+Run and restart     nodemon + ts-node           tsx watch
+Rate limit          express-rate-limit (429)    not included
+
+
+TROUBLESHOOTING
+---------------
+ECONNREFUSED 127.0.0.1:27017     MongoDB is not running. Do step 1.
+MONGO_URI is missing from .env   The .env file is missing. Do step 2.
+EADDRINUSE ... 5000              The Express server is still running.
+                                 Stop it first.

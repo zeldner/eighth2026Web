@@ -1,122 +1,235 @@
-npm init -y
-npm install express mongoose cors dotenv
+EXCLUSIVE DROP - EXPRESS SERVER, STEP BY STEP
+=============================================
 
-express :  The Web Framework. 
-    The Analogy: Think of Node.js as the engine of a car. Express is the steering wheel, pedals, and dashboard.
-    Node.js by itself is just a runtime—it knows how to execute JavaScript , but it doesn't know how to handle web requests easily. Express simplifies everything.
-    Without Express: We would write 50 lines of complex code just to receive a request.
-    With Express: We write app.get('/status') and we are done. It handles the routing (URLs) and the responses.
+What we build: an API that gives away 5 spots, one per email address.
+The same API also exists in Hono (../serverNewHono). Compare the two
+files side by side: src/index.ts here and src/server.ts there.
 
-mongoose :   The ODM (Object Data Modeling) library.
-    The Analogy: The Translator and Bodyguard for our database.
-    MongoDB is very flexible; it lets us save anything (even bad data). Mongoose enforces rules (Schemas).
-    It translates our TypeScript code (Order.create(...)) into MongoDB commands.
-    It acts as a bodyguard: If we defined that an Order must have an email, and you try to save one without it, Mongoose will block it and throw an error.
-
-cors : (Cross-Origin Resource Sharing) , A Security Middleware.
-    The Analogy: A Visa / Border Control.
-    Browsers have a strict security rule. They do not let a website on one port (our React app on port 5173) talk to a server on a different port (our Backend on port 5000).
-    If we don't install this, our React app will try to fetch data and the browser will block it with a big red "CORS Error."
-    app.use(cors()) tells the browser: "It is safe! I (the server) allow this React app to talk to me."
-
-dotenv : An Environment Variable Manager.
-    The Analogy: A Private Safe for our secrets.
-    We have sensitive data, specifically our Database Password inside that MongoDB connection string.
-    We never want to write our password directly into our code files (index.ts). If we share our code or push it to GitHub, hackers will see our password.
-    dotenv allows us,  to write the password in a hidden file called .env. The library reads that file and loads the password into the app securely, keeping it out of our main code.
+Two ways to use this file:
+  - Run the finished project:    steps 1, 2 and 3.
+  - Understand how it was built: steps 4 to 8.
 
 
-Install TypeScript & Dev Tools These tools help us write TS and restart the server automatically : 
-    npm install -D typescript ts-node nodemon @types/node @types/express @types/mongoose @types/cors
+STEP 1 - START THE DATABASE (LOCAL MONGODB WITH DOCKER)
+-------------------------------------------------------
+Install Docker Desktop and start it. Then, in the exclusive-drop folder
+(the one that contains docker-compose.yml), run:
 
-nodemon : (Node Monitor) A tool that automatically restarts our server whenever we save a file.
-    The Analogy: It’s like "Hot Reloading" (HMR) in React, but for the Backend.
-    Without nodemon, the backend workflow is painful:
+    docker compose up -d --wait
 
-    We change a line of code (e.g., change "Sold Out" to "No Stock").
-    We save the file.
-    The Server does nothing. It is still running the old version of the code in memory.
-    We have to go to the terminal, press Ctrl+C to stop the server.
-    We have to type npm run dev to start it again.
-    Repeat this 1000000 times a day.
+    up      creates and starts the MongoDB container
+    -d      runs it in the background, so the terminal stays free
+    --wait  returns only when MongoDB is ready to use
 
-    With nodemon:
-    we change the code.
-    we save.
-    nodemon sees the file changed and instantly restarts the server for you.
+To stop it later:  docker compose down
+Your data is kept. Adding -v also deletes the data.
 
-    In our package.json, we added this script:
-        "scripts": {
-            "dev": "nodemon src/index.ts"
-        }
+Prefer the cloud? See "MongoDB Atlas" in ../SETUP.md.
 
-        This tells nodemon: "Watch the src folder. If any file changes, kill the current server and restart index.ts immediately."
 
-    typescript: The language compiler itself (turns TS into JS).
+STEP 2 - CREATE THE .env FILE
+-----------------------------
+In the server folder, copy .env.example to a new file named .env:
 
-ts-node: A helper that lets Node run TypeScript files directly without compiling them manually first.
+    PowerShell:   Copy-Item .env.example .env
+    Mac / Linux:  cp .env.example .env
 
-@types/...: These are "dictionaries" for TypeScript. Since libraries like Express were written in normal JavaScript, these packages tell TypeScript what the types are (so we get autocomplete!).
+The default values already match the Docker database:
 
-Initialize TypeScript Config :
+    MONGO_URI   the address of the database
+    PORT        the port of this server (5000)
+
+.env          holds real settings and passwords. Git ignores it.
+              Never commit it.
+.env.example  is a template without secrets. It is safe to commit.
+
+
+STEP 3 - INSTALL, SEED AND RUN
+------------------------------
+In the server folder:
+
+    npm install           installs every package listed in package.json
+    npm run seed          fills the database with 3 sample orders
+    npm run dev           starts the server at http://127.0.0.1:5000
+
+About the seed:
+
+    npm run seed          3 orders, so 2 spots are left
+    npm run seed -- 5     5 orders, so the campaign is sold out
+
+    WARNING: the seed deletes all existing orders first.
+    The "--" tells npm to pass the number on to our script.
+    If MONGO_URI is not a local database, the seed refuses to run unless
+    you add --force:  npm run seed -- 3 --force
+
+Check that it works: open http://127.0.0.1:5000/api/status
+
+
+STEP 4 - THE PACKAGES AND WHY WE USE THEM
+-----------------------------------------
+You do not need these commands to run the project ("npm install" is
+enough). This is how the project was created from an empty folder:
+
+    npm init -y
+    npm install express mongoose dotenv zod cors helmet morgan @types/morgan express-rate-limit
+    npm install -D typescript@5.9 ts-node nodemon @types/node @types/express @types/cors
+
+Packages the server uses while it runs:
+
+express
+    The web framework. Node.js is the engine of the car; Express is the
+    steering wheel and pedals. It connects a URL to a function:
+    app.get("/api/status", ...).
+
+mongoose
+    The translator and bodyguard of the database. It turns our code
+    (OrderModel.create(...)) into MongoDB commands, and blocks orders that
+    break the rules of our schema.
+
+dotenv
+    Loads the values in .env into process.env, so passwords stay out of
+    the code.
+
+zod
+    Checks the data that users send us. Never trust input from outside.
+
+cors
+    Browsers block a web page from reading answers from a server on a
+    different address, unless that server allows it. cors() allows it.
+
+helmet
+    Adds security headers to every response.
+
+morgan
+    Prints one line per request: method, URL, status code and time.
+
+express-rate-limit
+    A speed limit. Each client may call /api/buy 10 times per minute.
+    After that it gets status 429.
+
+Tools for development (-D means "development only"):
+
+typescript    The TypeScript compiler (tsc). It finds type mistakes.
+ts-node       Runs TypeScript files directly, without a build step.
+nodemon       Restarts the server every time we save a file.
+@types/...    Type descriptions for packages written in JavaScript:
+              node, express, cors and morgan.
+
+mongoose, dotenv, zod, helmet and express-rate-limit already include
+their own types, so they need no @types package.
+
+
+STEP 5 - TYPESCRIPT AND SCRIPTS
+-------------------------------
+Create tsconfig.json:
+
     npx tsc --init
- this create : tsconfig.json
 
-Find the line // "outDir": "./",.
-Uncomment it (remove //) and change it to: "outDir": "./dist",
-change : "verbatimModuleSyntax": true, to : "verbatimModuleSyntax": false,
+Then make two changes in it:
 
-npm install -D @types/dotenv
+    "outDir": "./dist"              (remove the // before it)
+    "verbatimModuleSyntax": false   (it was true)
 
+Add these scripts to package.json:
 
-mongoDB : 
+    "scripts": {
+      "dev": "nodemon src/index.ts",
+      "seed": "ts-node src/seed.ts"
+    }
 
-Phase 1: MongoDB Atlas
-    This is the server that lives in the cloud.
-    Go to the website: Open mongodb.com/atlas and click "Get started".
-    Sign Up: Create an account (or sign in with Google).
+Check the types at any time, without creating files:
 
-    Create a Cluster:
-        You will see a page asking to "New Project"
-        and then  : "Create a cluster".
-        Select  Free (the free tier).
-        Choose a provider (AWS is fine) and a region close to you (e.g., Frankfurt or Ireland if you are in Israel).
-        Click "Create". (It takes 1-3 minutes to build).
-        Security Setup (CRITICAL STEP):
-        Username & Password: It will ask you to create a database user.
-        Username: admin
-        Password: password123 
-        Click "Create User".
-        Connect to Cluster0
-        Connecting with MongoDB Driver
-
-        in mongoDB compass : 
-            add connection : 
-                copy the connection from atlas : 
-                    mongodb+srv://admin:webPassword@cluster0.lmffzt4.mongodb.net/?appName=Cluster0 
-
-npm install zod
-    It lets you define "The Rules" once, and it automatically creates the TypeScript types for you. It guarantees that if data enters your controller, it is 100% correct.
-
-our backend currently has a massive vulnerability: It has no "Speed Limit."
-
-Right now, Iwe could write a simple script to hit our /api/buy endpoint 1,000 times in 1 second.
-we could crash our database (DDoS attack).
-we could buy all 5 items before a human even clicks the mouse (Scalping Bot).
-
-The missing feature is Rate Limiting.
-
-We need to install a "Traffic Controller" that says: "This IP address can only make 10 requests per minute. After that, block them."
-
-npm install express-rate-limit
+    npx tsc --noEmit
 
 
-The "Traffic Logger" (Morgan)
-In High-Tech, we never use console.log for traffic. We use Morgan. It prints a standard log line for every request, showing the Status Code (200, 400, 500) and the Response Time (in ms).
+STEP 6 - HOW src/index.ts WORKS, FROM TOP TO BOTTOM
+---------------------------------------------------
+1. Configuration
+       const PORT = Number(process.env.PORT) || 5000;
+   Values in .env are always text, so we convert the port to a number.
+   If PORT is missing, we use 5000.
 
-npm install morgan @types/morgan
+2. Database model
+       email: { type: String, required: true, unique: true }
+   "unique" creates a unique index: MongoDB itself refuses to store the
+   same email twice.
 
-The "Stealth Mode" 
-This is a standard security requirement. Helmet sets various HTTP headers to confuse attackers and prevent common browser hacks (like XSS or Clickjacking).
+3. Validation with Zod 4
+       z.string().trim().toLowerCase().pipe(z.email())
+   First clean the text, then check that it is a real email address.
+   In Zod 4 we write z.email(). The older z.string().email() is deprecated.
 
-npm install helmet
+4. Middleware
+   Functions that run before the routes, in the order we register them:
+   helmet, morgan, cors, express.json() and our own function that sets
+   "Cache-Control: no-store", so the browser never shows old numbers.
+
+5. Routes (see step 7)
+
+6. Central error handler
+   Express 5 catches errors thrown in async routes and sends them to one
+   error handler at the bottom of the file. That is why our routes do not
+   each need a try/catch. Express recognizes an error handler by its four
+   parameters: (err, req, res, next).
+
+7. Server start
+   The order matters:
+       a. connect to MongoDB
+       b. await OrderModel.init()   waits until the unique index exists
+       c. app.listen(...)           only now accept requests
+   If a step fails, we print the reason and stop.
+
+
+STEP 7 - THE ROUTES AND THEIR ANSWERS
+-------------------------------------
+GET  /api/status   how many spots are left
+GET  /api/orders   all orders, newest first
+POST /api/buy      claim a spot; body: { "email": "you@example.com" }
+POST /api/reset    delete all orders
+
+Status codes:
+
+200  OK                 status, orders and reset succeeded
+201  Created            /api/buy saved a new order
+400  Bad Request        invalid email or broken JSON
+409  Conflict           email already registered, or campaign sold out
+429  Too Many Requests  the rate limit was reached
+500  Server Error       something unexpected failed on our side
+
+Every error from these routes has the same shape, so the client can
+always show "message":
+
+    { "success": false, "message": "Campaign Sold Out!" }
+
+A successful claim looks like this:
+
+    { "success": true, "message": "Spot Secured!" }
+
+
+STEP 8 - HOW /api/buy WORKS
+---------------------------
+1. Validate the email.                    Invalid?       400
+2. Count the orders.                      Already 5?     409
+3. Insert the new order.                  Email exists?  409
+4. Everything worked.                                    201
+
+How do we know that the email exists? We do not search for it first. We
+just insert, and the unique index does the check. If the email is already
+there, MongoDB reports error code 11000, and we turn it into a 409.
+This is the only try/catch in the routes, because it is the only error
+that needs its own answer. Any other error is thrown again and goes to the
+central error handler.
+
+Good to know: counting and inserting are two separate actions. If two
+people ask for the last spot at exactly the same moment, both can pass the
+count and we would store 6 orders. We keep the simple version here because
+it is easier to learn. A real shop would need a stronger solution, such as
+one atomic "take a spot" counter update.
+
+
+TROUBLESHOOTING
+---------------
+ECONNREFUSED 127.0.0.1:27017     MongoDB is not running. Do step 1.
+MONGO_URI is missing from .env   The .env file is missing. Do step 2.
+EADDRINUSE ... 5000              Another server already uses port 5000,
+                                 for example the Hono server. Stop it.

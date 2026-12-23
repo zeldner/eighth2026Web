@@ -1,141 +1,174 @@
 /**
  * Project: Exclusive Drop API
  * Developer: Ilya Zeldner
+ * Stack: Express 5 + Mongoose + Zod
  */
 
-import express, { Request, Response, NextFunction } from "express";
-import mongoose, { Document, Schema } from "mongoose";
+import express, { ErrorRequestHandler } from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import helmet from "helmet";
 import morgan from "morgan";
 import rateLimit from "express-rate-limit";
+import mongoose, { Schema } from "mongoose";
+import dotenv from "dotenv";
 import { z } from "zod";
 
-dotenv.config();
-const app = express();
+dotenv.config({ quiet: true }); // Load .env without printing tips
 
-const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-// ZOD VALIDATION
-const BuySchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .regex(emailRegex, { message: "Please enter a valid email address" }),
-});
+// CONFIGURATION
+const PORT = Number(process.env.PORT) || 5000;
+const MONGO_URI = process.env.MONGO_URI;
+const MAX_SPOTS = 5;
 
-// TYPES
-interface IOrder extends Document {
+// DATABASE MODEL
+interface Order {
   email: string;
   createdAt: Date;
 }
 
-// MIDDLEWARE
-app.use(helmet());
-app.use(morgan("dev"));
-app.use(cors());
-app.use(express.json());
+const orderSchema = new Schema<Order>({
+  // unique: MongoDB itself rejects a second order with the same email
+  email: { type: String, required: true, unique: true },
+  createdAt: { type: Date, default: Date.now },
+});
 
-app.use((req: Request, res: Response, next: NextFunction) => {
+const OrderModel = mongoose.model("Order", orderSchema);
+
+// MongoDB reports a broken "unique" rule with error code 11000
+const isDuplicateKeyError = (err: unknown) =>
+  err instanceof mongoose.mongo.MongoServerError && err.code === 11000;
+
+// VALIDATION (ZOD)
+const INVALID_EMAIL = "Please enter a valid email address";
+
+const BuySchema = z.object({
+  // Clean the text first, then check that the result is a real email address
+  email: z
+    .string(INVALID_EMAIL)
+    .trim()
+    .toLowerCase()
+    .pipe(z.email(INVALID_EMAIL)),
+});
+
+// APP AND MIDDLEWARE
+const app = express();
+
+app.use(helmet()); // Security headers
+app.use(morgan("dev")); // Request logging
+app.use(cors());
+app.use(express.json()); // Parse JSON request bodies
+
+// API responses must always be fresh, never cached by the browser
+app.use((_req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
 
-// RATE LIMITER (POST ONLY)
-const buyActionLimiter = rateLimit({
+// Each client may try to buy at most 10 times per minute
+const buyLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 10,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
   message: {
     success: false,
     message: "Too many attempts. Please wait 1 minute.",
   },
-  standardHeaders: true,
-  legacyHeaders: false,
 });
-
-// DATABASE
-const MONGO_URI = process.env.MONGO_URI || "";
-
-if (!MONGO_URI) {
-  console.error("❌ CRITICAL: MONGO_URI is missing from .env!");
-} else {
-  mongoose
-    .connect(MONGO_URI)
-    .then(() => console.log("✅ DB STATUS: Connected Successfully"))
-    .catch((err: Error) =>
-      console.error("❌ DB CONNECTION ERROR:", err.message)
-    );
-}
-
-const Order = mongoose.model<IOrder>(
-  "Order",
-  new Schema({
-    email: { type: String, required: true },
-    createdAt: { type: Date, default: Date.now },
-  })
-);
 
 // API ROUTES
-app.get("/api/status", async (req: Request, res: Response) => {
-  try {
-    const count = await Order.countDocuments();
-    res.json({ remaining: Math.max(0, 5 - count), soldOut: count >= 5 });
-  } catch (err) {
-    res.status(500).json({ error: "Sync failed" });
-  }
+// Express 5 forwards any error thrown in an async handler to the error
+// handler at the bottom of this file, so the routes need no try/catch.
+
+// Get the current campaign status
+app.get("/api/status", async (_req, res) => {
+  const count = await OrderModel.countDocuments();
+  res.json({
+    remaining: Math.max(0, MAX_SPOTS - count),
+    soldOut: count >= MAX_SPOTS,
+  });
 });
 
-// Get all orders (for admin view)
-app.get("/api/orders", async (req: Request, res: Response) => {
-  try {
-    const orders = await Order.find().sort({ createdAt: -1 });
-    res.json(orders);
-  } catch (err) {
-    res.status(500).json([]);
-  }
+// Admin view: get all orders, newest first
+app.get("/api/orders", async (_req, res) => {
+  const orders = await OrderModel.find().sort({ createdAt: -1 });
+  res.json(orders);
 });
 
-// Buy / Join action
-app.post("/api/buy", buyActionLimiter, async (req: Request, res: Response) => {
-  try {
-    // ZOD SAFE PARSE
-    const result = BuySchema.safeParse(req.body);
+// Main action: claim a spot
+app.post("/api/buy", buyLimiter, async (req, res) => {
+  const result = BuySchema.safeParse(req.body);
 
-    if (!result.success) {
-      // We extract ONLY the message string
-      return res.status(400).json({
+  if (!result.success) {
+    const message = result.error.issues[0]?.message ?? "Invalid input provided";
+    res.status(400).json({ success: false, message });
+    return;
+  }
+
+  const { email } = result.data;
+
+  const count = await OrderModel.countDocuments();
+  if (count >= MAX_SPOTS) {
+    res.status(409).json({ success: false, message: "Campaign Sold Out!" });
+    return;
+  }
+
+  try {
+    await OrderModel.create({ email });
+  } catch (err) {
+    if (isDuplicateKeyError(err)) {
+      res.status(409).json({
         success: false,
-        message: result.error.message,
+        message: "This email is already registered!",
       });
+      return;
     }
-
-    const { email } = result.data; // Validated email
-
-    // CAPACITY CHECK
-    const count = await Order.countDocuments();
-    if (count >= 5)
-      return res.status(400).json({ message: "Campaign Sold Out!" });
-
-    // SAVE
-    await new Order({ email }).save();
-    res.json({ success: true, message: "Spot Secured!" });
-  } catch (err) {
-    res.status(500).json({ message: "Database Error" });
+    throw err; // Anything else goes to the error handler
   }
+
+  res.status(201).json({ success: true, message: "Spot Secured!" });
 });
 
-// Reset system (delete all orders)
-app.post("/api/reset", async (req: Request, res: Response) => {
-  try {
-    await Order.deleteMany({});
-    res.json({ message: "System Reset Successful" });
-  } catch (err) {
-    res.status(500).json({ message: "Reset Failed" });
-  }
+// Admin action: delete all orders
+app.post("/api/reset", async (_req, res) => {
+  await OrderModel.deleteMany({});
+  res.json({ success: true, message: "System Reset Successful" });
 });
 
-// Listen on 127.0.0.1 to perfectly match Vite's proxy target
-const PORT = 5000;
-app.listen(PORT, "127.0.0.1", () => {
-  console.log(`🚀 BACKEND ACTIVE: http://127.0.0.1:${PORT}`);
+// ERROR HANDLER (registered last, has four parameters)
+const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
+  // express.json() could not parse the request body
+  if (err.type === "entity.parse.failed") {
+    res.status(400).json({
+      success: false,
+      message: "Malformed JSON in request body",
+    });
+    return;
+  }
+
+  console.error("❌ UNHANDLED ERROR:", err);
+  res.status(500).json({ success: false, message: "Internal Server Error" });
+};
+
+app.use(errorHandler);
+
+// SERVER START: connect to the database first, then accept requests
+async function start() {
+  if (!MONGO_URI) throw new Error("MONGO_URI is missing from .env");
+
+  await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 5000 });
+  console.log("✅ DB STATUS: Connected Successfully");
+
+  // Build the unique email index now; startup fails if MongoDB cannot build it
+  await OrderModel.init();
+
+  // 127.0.0.1 matches the proxy target in the client's vite.config.ts
+  app.listen(PORT, "127.0.0.1", () => {
+    console.log(`🚀 BACKEND ACTIVE: http://127.0.0.1:${PORT}`);
+  });
+}
+
+start().catch((err: Error) => {
+  console.error("❌ STARTUP FAILED:", err.message);
+  process.exit(1);
 });

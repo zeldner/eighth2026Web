@@ -1,23 +1,75 @@
-# Create a virtual environment
-python -m venv .venv
+EXCLUSIVE DROP - PYTHON SERVER (FASTAPI), STEP BY STEP
+======================================================
 
-# Activate the virtual environment
-
-# On Windows (Command Prompt):
-.venv\Scripts\activate
-or
-# On Windows (PowerShell):
-.venv\Scripts\Activate.ps1
+Run all commands in the exclusive-drop-api folder, unless a step says
+otherwise. You need Python 3.11 or newer.
 
 
-python -m pip install fastapi uvicorn[standard] beanie pydantic[email] loguru python-dotenv
-python -m uvicorn main:app --reload
+STEP 1 - START THE DATABASE (LOCAL MONGODB WITH DOCKER)
+-------------------------------------------------------
+In the exclusive-drop folder (the one that contains docker-compose.yml):
 
-Make sure your environment has these exact dependencies installed : 
-fastapi>=0.110.0
-uvicorn[standard]>=0.28.0
-beanie>=1.25.0
-pymongo>=4.6.0
-pydantic[email]>=2.6.0
-loguru>=0.7.0
-python-dotenv>=1.0.0
+    docker compose up -d --wait
+
+
+STEP 2 - CREATE THE .env FILE
+-----------------------------
+Create a file named .env in this folder:
+
+    MONGO_URI="mongodb://127.0.0.1:27017/exclusive_drop?replicaSet=rs0&directConnection=true"
+    PORT=5000
+    MAX_SPOTS=5
+
+Git ignores .env because it can hold passwords. Never commit it.
+
+
+STEP 3 - CREATE AND ACTIVATE A VIRTUAL ENVIRONMENT
+--------------------------------------------------
+A virtual environment is a private folder (.venv) for this project's
+packages. It works only on the computer that created it, so Git ignores it
+and everyone creates their own:
+
+    python -m venv .venv
+
+Activate it:
+
+    PowerShell:      .venv\Scripts\Activate.ps1
+    Command Prompt:  .venv\Scripts\activate
+    Mac / Linux:     source .venv/bin/activate
+
+
+STEP 4 - INSTALL THE PACKAGES
+-----------------------------
+    python -m pip install fastapi "uvicorn[standard]" beanie "pydantic[email]" loguru python-dotenv
+
+fastapi            The web framework.
+uvicorn[standard]  The program that runs the FastAPI app.
+beanie             Talks to MongoDB (like Mongoose). It also installs
+                   pymongo, the MongoDB driver.
+pydantic[email]    Checks the input, including email addresses (like Zod).
+loguru             Logging.
+python-dotenv      Loads the values in .env.
+
+
+STEP 5 - RUN
+------------
+Stop the Express or Hono server first, because they use the same port.
+
+    python main.py
+
+The server starts at http://127.0.0.1:5000 and restarts when you save.
+FastAPI also creates a test page: http://127.0.0.1:5000/docs
+
+
+DIFFERENCES FROM THE EXPRESS AND HONO SERVERS
+---------------------------------------------
+The routes are the same, but some answers of this server are different:
+
+                          Express and Hono          Python
+Spot claimed              201                       200
+Duplicate or sold out     409                       400
+Invalid email             400                       422
+Error shape               { success, message }      { detail }
+
+The React client reads "message", so with this server it shows the general
+text "Join failed." instead of the exact reason.

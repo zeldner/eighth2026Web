@@ -1,0 +1,29 @@
+# Local MongoDB for the Exclusive Drop lab.
+# It runs as a single-node replica set because the Python server uses
+# transactions, which a standalone MongoDB instance does not support.
+name: exclusive-drop
+
+services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27017:27017" # Reachable from this computer only
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initializes the replica set on first start, then reports healthy once it is writable.
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - >-
+          try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27017' }] }) }
+          if (!db.hello().isWritablePrimary) quit(1)
+      interval: 3s
+      timeout: 10s
+      retries: 20
+
+volumes:
+  mongo-data:

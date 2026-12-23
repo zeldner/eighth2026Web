@@ -164,7 +164,7 @@ async function start() {
 
   // 127.0.0.1 matches the proxy target in the client's vite.config.ts
   app.listen(PORT, "127.0.0.1", () => {
-    console.log(`🚀 BACKEND ACTIVE: http://127.0.0.1:${PORT}`);
+    console.log(` BACKEND ACTIVE: http://127.0.0.1:${PORT}`);
   });
 }
 
